@@ -63,6 +63,8 @@ public:
     void renderFromSettings(RenderInstanceSettings * const settings);
 
     void setPreviewFrame(const int &frame);
+    //! @brief move a playing/paused preview (video and audio) to frame
+    void seekPreview(const int frame);
 
     void setLoop(const bool loop);
 
@@ -118,6 +120,12 @@ private:
     bool mPreviewing = false;
     //! @brief true if currently preview is being rendered
     bool mRenderingPreview = false;
+    //! @brief true if the preview was seeked while paused,
+    //! audio must restart from mCurrentPreviewFrame on resume
+    bool mAudioSeekPending = false;
+    //! @brief ignore scene frame changes made by RenderHandler itself
+    bool mIgnoreSceneFrameChange = false;
+    QMetaObject::Connection mSceneFrameConn;
 
     int mCurrentEncodeFrame;
     int mCurrentEncodeSoundSecond;

@@ -46,6 +46,7 @@
 #include "widgets/changewidthwidget.h"
 #include "timelinehighlightwidget.h"
 #include "themesupport.h"
+#include "renderhandler.h"
 
 TimelineWidget::TimelineWidget(Document &document,
                                QWidget * const menu,
@@ -269,6 +270,11 @@ TimelineWidget::TimelineWidget(Document &document,
     connect(mFrameScrollBar, &FrameScrollBar::triggeredFrameRangeChange,
             this, [this](const FrameRange& range){
         const auto scene = mSceneChooser->getCurrentScene();
+        // anim_setAbsFrame() does nothing if the scene is already at this
+        // frame, so tell a running/paused preview about the seek directly
+        if (scene && RenderHandler::sInstance) {
+            RenderHandler::sInstance->seekPreview(range.fMin);
+        }
         if(scene) scene->anim_setAbsFrame(range.fMin);
         Document::sInstance->actionFinished();
     });

@@ -122,7 +122,33 @@ void RenderHandler::renderFromSettings(RenderInstanceSettings * const settings) 
 
 void RenderHandler::setPreviewFrame(const int &frame)
 {
-    mCurrentPreviewFrame = frame;
+    seekPreview(frame);
+}
+
+void RenderHandler::seekPreview(const int frame)
+{
+    if (!mCurrentScene || mIgnoreSceneFrameChange) { return; }
+    if (mPreviewState != PreviewState::playing &&
+        mPreviewState != PreviewState::paused) { return; }
+
+    // only frames inside the preview range are cached
+    const int target = qBound(mMinPreviewFrame, frame, mMaxPreviewFrame);
+    if (target == mCurrentPreviewFrame) { return; }
+
+    mCurrentPreviewFrame = target;
+    mCurrentScene->setSceneFrame(mCurrentPreviewFrame);
+
+    if (mPreviewState == PreviewState::playing) {
+        // restart the audio stream at the new position
+        stopAudio();
+        startAudio();
+        mAudioSeekPending = false;
+    } else {
+        // paused: QAudioOutput::resume() would continue from the old
+        // position, so restart the stream on resume instead
+        mAudioSeekPending = true;
+    }
+    emit mCurrentScene->requestUpdate();
 }
 
 void RenderHandler::setLoop(const bool loop) {
@@ -135,8 +161,14 @@ void RenderHandler::setFrameAction(const int frame) {
 }
 
 void RenderHandler::setCurrentScene(Canvas * const scene) {
+    if (mSceneFrameConn) { disconnect(mSceneFrameConn); }
     mCurrentScene = scene;
     mCurrentSoundComposition = scene ? scene->getSoundComposition() : nullptr;
+    if (scene) {
+        // follow the timeline cursor while a preview is playing/paused
+        mSceneFrameConn = connect(scene, &Canvas::currentFrameChanged,
+                                  this, &RenderHandler::seekPreview);
+    }
 }
 
 void RenderHandler::nextCurrentRenderFrame() {
@@ -239,14 +271,17 @@ void RenderHandler::interruptOutputRendering() {
 
 void RenderHandler::stopPreview() {
     if(mCurrentScene) {
+        mIgnoreSceneFrameChange = true;
         mCurrentScene->clearUseRange();
         setFrameAction(mSavedCurrentFrame);
         mCurrentScene->setSceneFrame(mSavedCurrentFrame);
         emit mCurrentScene->currentFrameChanged(mSavedCurrentFrame);
         emit mCurrentScene->requestUpdate();
+        mIgnoreSceneFrameChange = false;
     }
 
     mPreviewFPSTimer->stop();
+    mAudioSeekPending = false;
     stopAudio();
     emit previewFinished();
     setPreviewState(PreviewState::stopped);
@@ -263,7 +298,14 @@ void RenderHandler::pausePreview() {
 
 void RenderHandler::resumePreview() {
     if(mPreviewing) {
-        mAudioHandler.resumeAudio();
+        if (mAudioSeekPending) {
+            // cursor moved while paused, restart audio at the new frame
+            stopAudio();
+            startAudio();
+            mAudioSeekPending = false;
+        } else {
+            mAudioHandler.resumeAudio();
+        }
         mPreviewFPSTimer->start();
         emit previewBeingPlayed();
         setPreviewState(PreviewState::playing);
@@ -300,6 +342,7 @@ void RenderHandler::playPreview() {
 
     setPreviewState(PreviewState::playing);
 
+    mAudioSeekPending = false;
     startAudio();
 
     const int mSecInterval = qRound(1000/mCurrentScene->getFps());
